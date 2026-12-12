@@ -24,11 +24,19 @@ button[aria-pressed=true]{border-color:var(--acc);color:var(--acc);font-weight:6
 table{width:100%;border-collapse:collapse;font-size:13px}
 td{padding:4px 0;border-top:1px solid var(--line)}
 td+td{text-align:right}
+#alert{color:var(--bad);font-weight:600;white-space:pre-line}#cal td:first-child{white-space:nowrap;padding-right:8px;text-align:left}.red{font-weight:600}
 </style>
 </head>
 <body>
 <main>
 <h1>BTCUSDT piyasa termometresi</h1>
+<div class="card">
+  <div id="alert"></div>
+  <div id="next" class="red" style="margin-bottom:6px"></div>
+  <div class="mut">Yaklaşan gelişmeler (cihaz saatiyle)</div>
+  <table id="cal"></table>
+  <button id="more" style="margin-top:8px;width:100%">Daha fazla göster</button>
+</div>
 <div class="tabs">
   <button data-p="SWING_1H_4H">Swing 1s/4s</button>
   <button data-p="SCALP_15M">Scalp 15dk</button>
@@ -236,6 +244,153 @@ function select(p){
   document.querySelectorAll("button[data-p]").forEach(b => b.setAttribute("aria-pressed", b.dataset.p === p));
   clearView(); showHistory(); refresh();
 }
+// ---------- Ekonomik takvim ----------
+// Kaynak: federalreserve.gov, bls.gov, bea.gov, boj.or.jp, ecb.europa.eu (12.12.2026'da alındı).
+// Tutanaklar karardan 3 hafta sonrasıdır. [UTC zaman, olay, önemli mi]
+const EVENTS = [["2026-12-15T13:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2026-12-17T13:15Z", "Avrupa MB (ECB) faiz kararı", 0],
+["2026-12-18T03:00Z", "Japonya MB faiz kararı (saat yaklaşık)", 0],
+["2026-12-23T13:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2026-12-23T13:30Z", "ABD büyüme (GSYH)", 0],
+["2026-12-25T08:00Z", "Bitcoin opsiyon vadesi (çeyrek sonu, büyük)", 0],
+["2026-12-30T19:00Z", "Fed toplantı tutanakları", 0],
+["2027-01-05T15:00Z", "ABD açık iş sayısı (JOLTS)", 0],
+["2027-01-08T13:30Z", "ABD istihdam raporu (tarım dışı, işsizlik)", 1],
+["2027-01-13T13:30Z", "ABD enflasyonu (CPI)", 1],
+["2027-01-14T13:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2027-01-22T03:00Z", "Japonya MB faiz kararı (saat yaklaşık)", 0],
+["2027-01-27T19:00Z", "Fed faiz kararı ve basın toplantısı", 1],
+["2027-01-28T13:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2027-01-28T13:30Z", "ABD büyüme (GSYH)", 0],
+["2027-01-29T08:00Z", "Bitcoin opsiyon vadesi (aylık)", 0],
+["2027-02-02T15:00Z", "ABD açık iş sayısı (JOLTS)", 0],
+["2027-02-04T13:15Z", "Avrupa MB (ECB) faiz kararı", 0],
+["2027-02-05T13:30Z", "ABD istihdam raporu (tarım dışı, işsizlik)", 1],
+["2027-02-11T13:30Z", "ABD enflasyonu (CPI)", 1],
+["2027-02-12T13:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2027-02-17T19:00Z", "Fed toplantı tutanakları", 0],
+["2027-02-25T13:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2027-02-25T13:30Z", "ABD büyüme (GSYH)", 0],
+["2027-02-26T08:00Z", "Bitcoin opsiyon vadesi (aylık)", 0],
+["2027-03-05T13:30Z", "ABD istihdam raporu (tarım dışı, işsizlik)", 1],
+["2027-03-09T15:00Z", "ABD açık iş sayısı (JOLTS)", 0],
+["2027-03-10T13:30Z", "ABD enflasyonu (CPI)", 1],
+["2027-03-12T13:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2027-03-17T18:00Z", "Fed faiz kararı ve basın toplantısı", 1],
+["2027-03-18T03:00Z", "Japonya MB faiz kararı (saat yaklaşık)", 0],
+["2027-03-18T13:15Z", "Avrupa MB (ECB) faiz kararı", 0],
+["2027-03-26T08:00Z", "Bitcoin opsiyon vadesi (çeyrek sonu, büyük)", 0],
+["2027-03-30T14:00Z", "ABD açık iş sayısı (JOLTS)", 0],
+["2027-03-31T12:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2027-03-31T12:30Z", "ABD büyüme (GSYH)", 0],
+["2027-04-02T12:30Z", "ABD istihdam raporu (tarım dışı, işsizlik)", 1],
+["2027-04-07T18:00Z", "Fed toplantı tutanakları", 0],
+["2027-04-13T12:30Z", "ABD enflasyonu (CPI)", 1],
+["2027-04-14T12:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2027-04-28T03:00Z", "Japonya MB faiz kararı (saat yaklaşık)", 0],
+["2027-04-28T18:00Z", "Fed faiz kararı ve basın toplantısı", 1],
+["2027-04-29T12:15Z", "Avrupa MB (ECB) faiz kararı", 0],
+["2027-04-29T12:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2027-04-29T12:30Z", "ABD büyüme (GSYH)", 0],
+["2027-04-30T08:00Z", "Bitcoin opsiyon vadesi (aylık)", 0],
+["2027-05-04T14:00Z", "ABD açık iş sayısı (JOLTS)", 0],
+["2027-05-07T12:30Z", "ABD istihdam raporu (tarım dışı, işsizlik)", 1],
+["2027-05-12T12:30Z", "ABD enflasyonu (CPI)", 1],
+["2027-05-13T12:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2027-05-19T18:00Z", "Fed toplantı tutanakları", 0],
+["2027-05-27T12:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2027-05-27T12:30Z", "ABD büyüme (GSYH)", 0],
+["2027-05-28T08:00Z", "Bitcoin opsiyon vadesi (aylık)", 0],
+["2027-06-02T14:00Z", "ABD açık iş sayısı (JOLTS)", 0],
+["2027-06-04T12:30Z", "ABD istihdam raporu (tarım dışı, işsizlik)", 1],
+["2027-06-09T18:00Z", "Fed faiz kararı ve basın toplantısı", 1],
+["2027-06-10T12:15Z", "Avrupa MB (ECB) faiz kararı", 0],
+["2027-06-10T12:30Z", "ABD enflasyonu (CPI)", 1],
+["2027-06-11T03:00Z", "Japonya MB faiz kararı (saat yaklaşık)", 0],
+["2027-06-11T12:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2027-06-25T08:00Z", "Bitcoin opsiyon vadesi (çeyrek sonu, büyük)", 0],
+["2027-06-25T12:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2027-06-25T12:30Z", "ABD büyüme (GSYH)", 0],
+["2027-06-29T14:00Z", "ABD açık iş sayısı (JOLTS)", 0],
+["2027-06-30T18:00Z", "Fed toplantı tutanakları", 0],
+["2027-07-02T12:30Z", "ABD istihdam raporu (tarım dışı, işsizlik)", 1],
+["2027-07-14T12:30Z", "ABD enflasyonu (CPI)", 1],
+["2027-07-15T12:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2027-07-22T03:00Z", "Japonya MB faiz kararı (saat yaklaşık)", 0],
+["2027-07-22T12:15Z", "Avrupa MB (ECB) faiz kararı", 0],
+["2027-07-28T18:00Z", "Fed faiz kararı ve basın toplantısı", 1],
+["2027-07-29T12:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2027-07-29T12:30Z", "ABD büyüme (GSYH)", 0],
+["2027-07-30T08:00Z", "Bitcoin opsiyon vadesi (aylık)", 0],
+["2027-08-03T14:00Z", "ABD açık iş sayısı (JOLTS)", 0],
+["2027-08-06T12:30Z", "ABD istihdam raporu (tarım dışı, işsizlik)", 1],
+["2027-08-10T12:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2027-08-11T12:30Z", "ABD enflasyonu (CPI)", 1],
+["2027-08-18T18:00Z", "Fed toplantı tutanakları", 0],
+["2027-08-25T12:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2027-08-25T12:30Z", "ABD büyüme (GSYH)", 0],
+["2027-08-27T08:00Z", "Bitcoin opsiyon vadesi (aylık)", 0],
+["2027-08-31T14:00Z", "ABD açık iş sayısı (JOLTS)", 0],
+["2027-09-03T12:30Z", "ABD istihdam raporu (tarım dışı, işsizlik)", 1],
+["2027-09-09T12:15Z", "Avrupa MB (ECB) faiz kararı", 0],
+["2027-09-10T12:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2027-09-14T12:30Z", "ABD enflasyonu (CPI)", 1],
+["2027-09-15T18:00Z", "Fed faiz kararı ve basın toplantısı", 1],
+["2027-09-22T03:00Z", "Japonya MB faiz kararı (saat yaklaşık)", 0],
+["2027-09-24T08:00Z", "Bitcoin opsiyon vadesi (çeyrek sonu, büyük)", 0],
+["2027-09-30T12:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2027-09-30T12:30Z", "ABD büyüme (GSYH)", 0],
+["2027-10-05T14:00Z", "ABD açık iş sayısı (JOLTS)", 0],
+["2027-10-06T18:00Z", "Fed toplantı tutanakları", 0],
+["2027-10-08T12:30Z", "ABD istihdam raporu (tarım dışı, işsizlik)", 1],
+["2027-10-14T12:30Z", "ABD enflasyonu (CPI)", 1],
+["2027-10-15T12:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2027-10-27T18:00Z", "Fed faiz kararı ve basın toplantısı", 1],
+["2027-10-28T12:15Z", "Avrupa MB (ECB) faiz kararı", 0],
+["2027-10-28T12:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2027-10-28T12:30Z", "ABD büyüme (GSYH)", 0],
+["2027-10-29T03:00Z", "Japonya MB faiz kararı (saat yaklaşık)", 0],
+["2027-10-29T08:00Z", "Bitcoin opsiyon vadesi (aylık)", 0],
+["2027-11-02T14:00Z", "ABD açık iş sayısı (JOLTS)", 0],
+["2027-11-05T12:30Z", "ABD istihdam raporu (tarım dışı, işsizlik)", 1],
+["2027-11-10T13:30Z", "ABD enflasyonu (CPI)", 1],
+["2027-11-12T13:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2027-11-17T19:00Z", "Fed faiz kararı ve basın toplantısı", 1],
+["2027-11-17T19:00Z", "Fed toplantı tutanakları", 0],
+["2027-11-24T13:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2027-11-24T13:30Z", "ABD büyüme (GSYH)", 0],
+["2027-11-26T08:00Z", "Bitcoin opsiyon vadesi (aylık)", 0],
+["2027-12-01T15:00Z", "ABD açık iş sayısı (JOLTS)", 0],
+["2027-12-03T13:30Z", "ABD istihdam raporu (tarım dışı, işsizlik)", 1],
+["2027-12-08T19:00Z", "Fed toplantı tutanakları", 0],
+["2027-12-10T13:30Z", "ABD enflasyonu (CPI)", 1],
+["2027-12-15T13:30Z", "ABD üretici enflasyonu (PPI)", 0],
+["2027-12-16T13:15Z", "Avrupa MB (ECB) faiz kararı", 0],
+["2027-12-17T03:00Z", "Japonya MB faiz kararı (saat yaklaşık)", 0],
+["2027-12-22T13:30Z", "ABD PCE enflasyonu ve kişisel harcamalar", 0],
+["2027-12-22T13:30Z", "ABD büyüme (GSYH)", 0],
+["2027-12-31T08:00Z", "Bitcoin opsiyon vadesi (çeyrek sonu, büyük)", 0]];
+let shown = 5;
+function left(ms){
+  const m = Math.floor(ms/60000), d = Math.floor(m/1440), h = Math.floor(m%1440/60);
+  return d ? `${d} gün ${h} sa` : h ? `${h} sa ${m%60} dk` : `${m} dk`;
+}
+function showCalendar(){
+  const now = Date.now();
+  const list = EVENTS.map(([t,name,red]) => ({at:Date.parse(t), name, red})).filter(e => e.at > now - 2*3600000);
+  $("alert").textContent = list.filter(e => e.red && e.at - now <= 86400000).map(e =>
+    "⚠ " + e.name + (e.at > now ? ": " + left(e.at-now) + " kaldı" : " açıklandı, oynaklık sürebilir")).join("\n");
+  const big = list.find(e => e.red && e.at > now);
+  $("next").textContent = big ? "Sıradaki önemli: " + big.name + ", " + left(big.at-now) + " sonra" : "";
+  $("cal").innerHTML = list.slice(0, shown).map(e =>
+    `<tr class="${e.red ? "red" : ""}"><td>${e.red ? "🔴" : "🟡"} ${new Date(e.at).toLocaleString("tr-TR",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}</td><td>${e.name}<div class="mut">${e.at > now ? left(e.at-now) + " sonra" : "açıklandı"}</div></td></tr>`).join("")
+    || "<tr><td>Takvim bitti, yeni tarihler eklenmeli.</td></tr>";
+  $("more").hidden = list.length <= shown;
+}
+$("more").onclick = () => { shown += 15; showCalendar(); };
+showCalendar();
+setInterval(showCalendar, 30000);
+
 document.querySelectorAll("button[data-p]").forEach(b => b.onclick = () => select(b.dataset.p));
 setInterval(refresh, 60000);
 select(profile);
