@@ -24,7 +24,7 @@ button[aria-pressed=true]{border-color:var(--acc);color:var(--acc);font-weight:6
 table{width:100%;border-collapse:collapse;font-size:13px}
 td{padding:4px 0;border-top:1px solid var(--line)}
 td+td{text-align:right}
-#alert{color:var(--bad);font-weight:600;white-space:pre-line}#cal td:first-child{white-space:nowrap;padding-right:8px;text-align:left}.red{font-weight:600}
+#alert{color:var(--bad);font-weight:600;white-space:pre-line}#cal a{color:var(--acc)}#cal td:first-child{white-space:nowrap;padding-right:8px;text-align:left}.red{font-weight:600}
 </style>
 </head>
 <body>
@@ -371,6 +371,24 @@ const EVENTS = [["2026-12-15T13:30Z", "ABD üretici enflasyonu (PPI)", 0],
 ["2027-12-22T13:30Z", "ABD büyüme (GSYH)", 0],
 ["2027-12-31T08:00Z", "Bitcoin opsiyon vadesi (çeyrek sonu, büyük)", 0]];
 let shown = 5;
+// Her olayın kontrol edileceği resmî sayfa
+function source(e){
+  const n = e.name, year = new Date(e.at).getUTCFullYear();
+  if (n.startsWith("Fed")) return "https://federalreserve.gov/monetarypolicy/fomccalendars.htm";
+  if (/CPI|istihdam|PPI|JOLTS/.test(n)) return year === 2026
+    ? "https://www.bls.gov/schedule/news_release/ppi.htm" : "https://www.bls.gov/schedule/2027/home.htm";
+  if (/PCE|GSYH/.test(n)) return year > new Date().getFullYear()
+    ? "https://www.bea.gov/news/schedule/next-year" : "https://www.bea.gov/news/schedule";
+  if (n.startsWith("Japonya")) return "https://www.boj.or.jp/en/mopo/mpmsche_minu/index.htm";
+  if (n.startsWith("Avrupa")) return "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html";
+  return null;
+}
+function note(e){
+  const url = source(e);
+  if (!url) return " · kuraldan hesaplandı";
+  return (e.name.includes("tutanak") ? " · kuraldan hesaplandı" : "") +
+    ` · <a href="${url}" target="_blank" rel="noopener">kaynak</a>`;
+}
 function left(ms){
   const m = Math.floor(ms/60000), d = Math.floor(m/1440), h = Math.floor(m%1440/60);
   return d ? `${d} gün ${h} sa` : h ? `${h} sa ${m%60} dk` : `${m} dk`;
@@ -383,7 +401,7 @@ function showCalendar(){
   const big = list.find(e => e.red && e.at > now);
   $("next").textContent = big ? "Sıradaki önemli: " + big.name + ", " + left(big.at-now) + " sonra" : "";
   $("cal").innerHTML = list.slice(0, shown).map(e =>
-    `<tr class="${e.red ? "red" : ""}"><td>${e.red ? "🔴" : "🟡"} ${new Date(e.at).toLocaleString("tr-TR",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}</td><td>${e.name}<div class="mut">${e.at > now ? left(e.at-now) + " sonra" : "açıklandı"}</div></td></tr>`).join("")
+    `<tr class="${e.red ? "red" : ""}"><td>${e.red ? "🔴" : "🟡"} ${new Date(e.at).toLocaleString("tr-TR",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}</td><td>${e.name}<div class="mut">${e.at > now ? left(e.at-now) + " sonra" : "açıklandı"}${note(e)}</div></td></tr>`).join("")
     || "<tr><td>Takvim bitti, yeni tarihler eklenmeli.</td></tr>";
   $("more").hidden = list.length <= shown;
 }
