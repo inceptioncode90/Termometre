@@ -134,8 +134,9 @@ async function snapshot(cfg){
     const h = indicators(higher);
     s.adx = (s.adx + h.adx)/2; s.bull = s.bull && h.bull; s.bear = s.bear && h.bear;
   }
-  const prev = c.at(-2).volume;
-  s.volChg = prev > 0 ? (c.at(-1).volume - prev)/prev*100 : 0;
+  // Son kapanan mum, ondan önceki 20 mumun ortalamasıyla kıyaslanır
+  const avg = sum(c.slice(-21,-1).map(x => x.volume))/20;
+  s.volChg = avg > 0 ? (c.at(-1).volume - avg)/avg*100 : 0;
 
   const btc = tk.list.find(t => t.symbol === "BTCUSDT") || {};
   s.funding = +btc.fundingRate || 0;
