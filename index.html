@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piyasa termometresi</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#17191c;--mut:#666d76;--line:#e2e5ea;--acc:#2563eb;--bad:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--fg:#eceef1;--mut:#9aa1ab;--line:#2a2f37;--acc:#6ea0ff;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px}
+h1{font-size:18px;margin:4px 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+button{flex:1;padding:10px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;cursor:pointer}
+button[aria-pressed=true]{border-color:var(--acc);color:var(--acc);font-weight:600}
+#score{font-size:56px;font-weight:700;line-height:1}
+.mut{color:var(--mut);font-size:13px}
+.row{display:flex;justify-content:space-between;gap:12px;margin-top:8px}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin-top:3px}
+.bar i{display:block;height:100%;background:var(--acc)}
+#err{color:var(--bad);white-space:pre-line}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td{padding:4px 0;border-top:1px solid var(--line)}
+td+td{text-align:right}
+</style>
+</head>
+<body>
+<main>
+<h1>BTCUSDT piyasa termometresi</h1>
+<div class="tabs">
+  <button data-p="SWING_1H_4H">Swing 1s/4s</button>
+  <button data-p="SCALP_15M">Scalp 15dk</button>
+</div>
+<div class="card" id="err" hidden></div>
+<div class="card">
+  <div id="score">–</div>
+  <div id="regime">Yükleniyor…</div>
+  <div class="mut" id="time"></div>
+  <div id="axes"></div>
+</div>
+<div class="card"><div id="detail"></div></div>
+<div class="card">
+  <div class="mut">Bu cihazdaki geçmiş (yalnızca sayfa açıkken kaydedilir)</div>
+  <table id="hist"></table>
+</div>
+<p class="mut">Yatırım tavsiyesi değildir.</p>
+</main>
+
+<script>
+// ---------- Ayarlar ----------
+const PROFILES = {
+  SCALP_15M: {interval:"15", confirm:null, w:{trend:.20,volatility:.25,liquidity:.35,breadth:.20},
+    adxThr:22, atrHigh:2.2, funding:.0004, spread:.015, minDepth:750000, every:300},
+  SWING_1H_4H: {interval:"60", confirm:"240", w:{trend:.35,volatility:.20,liquidity:.20,breadth:.25},
+    adxThr:25, atrHigh:3.8, funding:.0006, spread:.025, minDepth:400000, every:900}
+};
+const HOSTS = ["https://api.bybit.com", "https://api.bytick.com"];
+const MS = {"15":900000, "60":3600000, "240":14400000};
+const OI = {"15":"15min", "60":"1h", "240":"4h"};
+
+// ---------- Veri ----------
+// Uygulama içi önizlemeler AbortSignal'ı desteklemeyebiliyor
+function withTimeout(promise, ms){
+  let timer;
+  const limit = new Promise((_, reject) => timer = setTimeout(() => reject(new Error("zaman aşımı")), ms));
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
+async function getJson(path, params){
+  let last;
+  for (const host of HOSTS){
+    try{
+      const r = await withTimeout(fetch(host + path + "?" + new URLSearchParams(params)), 10000);
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      if (d.retCode !== 0) throw new Error(d.retMsg);
+      return d.result;
+    }catch(e){ last = e; }
+  }
+  throw new Error("Bybit'e ulaşılamadı (" + last.message + ")");
+}
+
+async function closedCandles(interval){
+  const res = await getJson("/v5/market/kline", {category:"linear", symbol:"BTCUSDT", interval, limit:300});
+  const now = Date.now();
+  const c = res.list.slice().reverse()
+    .filter(r => Number(r[0]) + MS[interval] <= now)
+    .map(r => ({high:+r[2], low:+r[3], close:+r[4], volume:+r[5]}));
+  if (c.length < 60) throw new Error("Yetersiz mum verisi");
+  return c;
+}
+
+// ---------- Göstergeler ----------
+const sum = a => a.reduce((x,y) => x+y, 0);
+const ema = (v,p) => v.slice(1).reduce((e,x) => x*(2/(p+1)) + e*(1-2/(p+1)), v[0]);
+function wilder(v,p){
+  const out = [sum(v.slice(0,p))/p];
+  for (const x of v.slice(p)) out.push((out[out.length-1]*(p-1) + x)/p);
+  return out;
+}
+function indicators(c){
+  const closes = c.map(x => x.close), last = closes[closes.length-1];
+  const e20 = ema(closes,20), e50 = ema(closes,50);
+  const win = closes.slice(-20), mean = sum(win)/20;
+  const std = Math.sqrt(sum(win.map(x => (x-mean)**2))/20);
+  const tr=[], pdm=[], mdm=[];
+  for (let i=1;i<c.length;i++){
+    const h=c[i].high, l=c[i].low, pc=c[i-1].close, up=h-c[i-1].high, down=c[i-1].low-l;
+    tr.push(Math.max(h-l, Math.abs(h-pc), Math.abs(l-pc)));
+    pdm.push(up>down && up>0 ? up : 0);
+    mdm.push(down>up && down>0 ? down : 0);
+  }
+  const atr = wilder(tr,14), p = wilder(pdm,14), m = wilder(mdm,14);
+  const dx = atr.map((a,i) => {
+    const pdi = a ? 100*p[i]/a : 0, mdi = a ? 100*m[i]/a : 0;
+    return pdi+mdi ? 100*Math.abs(pdi-mdi)/(pdi+mdi) : 0;
+  });
+  return {adx: wilder(dx,14).at(-1), bull: last>e20 && e20>e50, bear: last<e20 && e20<e50,
+          bb: mean ? 4*std/mean*100 : 0, atr: atr.at(-1)/last*100};
+}
+
+async function snapshot(cfg){
+  const [c, higher, tk, oi, ob] = await Promise.all([
+    closedCandles(cfg.interval),
+    cfg.confirm ? closedCandles(cfg.confirm) : null,
+    getJson("/v5/market/tickers", {category:"linear"}),
+    getJson("/v5/market/open-interest", {category:"linear", symbol:"BTCUSDT", intervalTime:OI[cfg.interval], limit:2}),
+    getJson("/v5/market/orderbook", {category:"linear", symbol:"BTCUSDT", limit:500})
+  ]);
+  const s = indicators(c);
+  if (higher){
+    const h = indicators(higher);
+    s.adx = (s.adx + h.adx)/2; s.bull = s.bull && h.bull; s.bear = s.bear && h.bear;
+  }
+  const prev = c.at(-2).volume;
+  s.volChg = prev > 0 ? (c.at(-1).volume - prev)/prev*100 : 0;
+
+  const btc = tk.list.find(t => t.symbol === "BTCUSDT") || {};
+  s.funding = +btc.fundingRate || 0;
+  const liquid = tk.list.filter(t => t.symbol.endsWith("USDT") && +t.turnover24h >= 5e6);
+  s.breadth = liquid.length ? liquid.filter(t => +t.price24hPcnt > 0).length/liquid.length*100 : 50;
+
+  const o = oi.list;
+  s.oiChg = o.length > 1 && +o[1].openInterest > 0 ? (o[0].openInterest - o[1].openInterest)/o[1].openInterest*100 : 0;
+
+  if (!ob.b.length || !ob.a.length) throw new Error("Boş emir defteri");
+  const bid = +ob.b[0][0], ask = +ob.a[0][0], mid = (bid+ask)/2;
+  s.spread = (ask-bid)/mid*100;
+  const value = rows => sum(rows.map(([p,q]) => p*q));
+  s.depth = value(ob.b.filter(([p]) => +p >= mid*0.999)) + value(ob.a.filter(([p]) => +p <= mid*1.001));
+  return s;
+}
+
+// ---------- Puanlama ----------
+const clamp = v => Math.max(0, Math.min(100, Math.round(v)));
+function evaluate(s, cfg){
+  const aligned = s.bull || s.bear;
+  let trend = (s.adx-10)*2.5 + (aligned ? 12 : -10);
+  if (aligned && s.adx >= cfg.adxThr) trend += 5;
+  const vol = Math.min(s.bb*12, 50) + Math.min(s.atr*50/Math.max(cfg.atrHigh,.5), 50);
+  let liq = .5*clamp(50+s.volChg*1.2) + .5*clamp(50+s.oiChg*1.5);
+  const f = Math.abs(s.funding);
+  if (f > cfg.funding*1.6) liq -= 20; else if (f > cfg.funding) liq -= 10;
+  if (s.spread > cfg.spread*2) liq -= 20; else if (s.spread > cfg.spread) liq -= 10;
+  if (s.depth < cfg.minDepth*.5) liq -= 15; else if (s.depth < cfg.minDepth) liq -= 7;
+  const axes = {trend:clamp(trend), volatility:clamp(vol), liquidity:clamp(liq), breadth:clamp(Math.abs(s.breadth-50)*2)};
+  const score = clamp(Object.keys(axes).reduce((t,k) => t + axes[k]*cfg.w[k], 0));
+  const regime = score<=30 ? "COLD_FLAT" : score<=59 ? "SELECTIVE_WARM" : score<=80 ? "HOT_TREND" : "OVERHEATED_RISK";
+  const bias = s.bull && s.breadth>=55 ? "BULLISH" : s.bear && s.breadth<=45 ? "BEARISH" : "NEUTRAL";
+  const flags = [];
+  if (f >= cfg.funding) flags.push("Aşırı funding");
+  if (s.atr >= cfg.atrHigh) flags.push("Yüksek volatilite");
+  if (s.adx < cfg.adxThr && s.bb < 2) flags.push("Sıkışma");
+  if (s.spread > cfg.spread) flags.push("Geniş spread");
+  if (s.depth < cfg.minDepth) flags.push("Sığ emir defteri");
+  return {score, regime, bias, axes, flags};
+}
+
+// ---------- Arayüz ----------
+const $ = id => document.getElementById(id);
+const REGIME = {COLD_FLAT:"Soğuk / yatay", SELECTIVE_WARM:"Seçici ılık", HOT_TREND:"Sıcak trend", OVERHEATED_RISK:"Aşırı ısınmış"};
+const BIAS = {BULLISH:"Yukarı", BEARISH:"Aşağı", NEUTRAL:"Nötr"};
+const AXES = {trend:"Trend", volatility:"Volatilite", liquidity:"Likidite", breadth:"Piyasa genişliği"};
+let profile = "SWING_1H_4H", request = 0;
+
+const load = k => { try { return JSON.parse(localStorage.getItem(k)) || []; } catch { return []; } };
+function record(name, r){
+  const key = "termo_" + name, list = load(key), now = Date.now();
+  if (!list.length || now - list.at(-1).t >= PROFILES[name].every*1000){
+    list.push({t:now, s:r.score, r:r.regime, b:r.bias});
+    try { localStorage.setItem(key, JSON.stringify(list.slice(-1000))); } catch {}
+  }
+}
+function showHistory(){
+  $("hist").innerHTML = load("termo_" + profile).slice(-12).reverse().map(x =>
+    `<tr><td>${new Date(x.t).toLocaleString("tr-TR")}</td><td>${x.s} · ${REGIME[x.r]} · ${BIAS[x.b]}</td></tr>`).join("");
+}
+const row = (a,b) => `<div class="row"><span>${a}</span><span>${b}</span></div>`;
+function clearView(){
+  $("score").textContent = "–"; $("regime").textContent = "Yükleniyor…";
+  $("time").textContent = ""; $("axes").innerHTML = ""; $("detail").innerHTML = "";
+}
+
+async function refresh(){
+  const id = ++request, name = profile, cfg = PROFILES[name];
+  try{
+    const s = await snapshot(cfg);
+    if (id !== request) return;
+    const r = evaluate(s, cfg);
+    $("err").hidden = true;
+    $("score").textContent = r.score;
+    $("regime").textContent = REGIME[r.regime] + " · Yön: " + BIAS[r.bias];
+    $("time").textContent = "Son güncelleme " + new Date().toLocaleTimeString("tr-TR");
+    $("axes").innerHTML = Object.entries(r.axes).map(([k,v]) =>
+      row(AXES[k], v) + `<div class="bar"><i style="width:${v}%"></i></div>`).join("");
+    $("detail").innerHTML =
+      row("Uyarılar", r.flags.join(", ") || "Yok") +
+      row("ADX", s.adx.toFixed(1)) +
+      row("Funding", (s.funding*100).toFixed(4) + "%") +
+      row("Yükselen coin oranı", s.breadth.toFixed(0) + "%") +
+      row("Derinlik (±%0,1)", Math.round(s.depth).toLocaleString("tr-TR") + " $");
+    record(name, r);
+    showHistory();
+  }catch(e){
+    if (id !== request) return;
+    $("err").hidden = false;
+    $("err").textContent = e.message + "\nEkrandaki değerler güncel olmayabilir. 60 saniye içinde yeniden denenecek.";
+    if ($("score").textContent === "–") $("regime").textContent = "Veri yok";
+  }
+}
+function select(p){
+  profile = p;
+  document.querySelectorAll("button[data-p]").forEach(b => b.setAttribute("aria-pressed", b.dataset.p === p));
+  clearView(); showHistory(); refresh();
+}
+document.querySelectorAll("button[data-p]").forEach(b => b.onclick = () => select(b.dataset.p));
+setInterval(refresh, 60000);
+select(profile);
+</script>
+</body>
+</html>
